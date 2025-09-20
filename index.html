@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Real-Time Object Detection</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="container">
+    <h1>Real-Time Object Detection & Counting</h1>
+
+    <div class="video-section">
+      <!-- We don't need to show the browser webcam -->
+      <canvas id="overlay"></canvas>
+    </div>
+
+    <div class="dashboard">
+      <h2>Detected Objects</h2>
+      <ul id="object-counts"></ul>
+      <p id="fps">FPS: --</p>
+    </div>
+
+    <div class="upload-section">
+      <h2>Upload Image or Video</h2>
+      <input type="file" id="upload-input" accept="image/*,video/*" />
+      <div id="upload-result"></div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+const countsList = document.getElementById('object-counts');
+const fpsDisplay = document.getElementById('fps');
+const uploadInput = document.getElementById('upload-input');
+const uploadResult = document.getElementById('upload-result');
+
+let ws;
+let lastFrameTime = performance.now();
+
+function connectWebSocket() {
+  ws = new WebSocket(`ws://${window.location.hostname}:8000/ws/live-feed`);
+
+  ws.onopen = () => {
+    console.log('WebSocket connected');
+    ws.send('start');
+  };
+
+  ws.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    if (data.error) {
+      console.error(data.error);
+      return;
+    }
+    drawFrame(data.frame, data.detections);
+    updateCounts(data.counts);
+    updateFPS();
+    ws.send('start');
+  };
+
+  ws.onclose = () => {
+    console.log('WebSocket disconnected, retrying in 3s...');
+    setTimeout(connectWebSocket, 3000);
+  };
+}
+
+function drawFrame(base64Image, detections = []) {
+  const img = new Image();
+  img.onload = () => {
+    if (canvas.width !== img.width || canvas.height !== img.height) {
+      canvas.width = img.width;
+      canvas.height = img.height;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    detections.forEach(det => {
+      const [x1, y1, x2, y2] = det.box;
+      ctx.strokeStyle = 'lime';
+      ctx.lineWidth = 2;
+      ctx.font = '18px Arial';
+      ctx.fillStyle = 'lime';
+      ctx.beginPath();
+      ctx.rect(x1, y1, x2 - x1, y2 - y1);
+      ctx.stroke();
+      ctx.fillText(`${det.label} ${det.confidence.toFixed(2)}`, x1, y1 > 20 ? y1 - 5 : y1 + 20);
+    });
+  };
+  img.src = 'data:image/jpeg;base64,' + base64Image;
+}
+
+function updateCounts(counts) {
+  countsList.innerHTML = '';
+  for (const [label, count] of Object.entries(counts)) {
+    const li = document.createElement('li');
+    li.textContent = `${label}: ${count}`;
+    countsList.appendChild(li);
+  }
+}
+
+function updateFPS() {
+  const now = performance.now();
+  const fps = 1000 / (now - lastFrameTime);
+  lastFrameTime = now;
+  fpsDisplay.textContent = `FPS: ${fps.toFixed(1)}`;
+}
+
+uploadInput.addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const formData = new FormData();
+  formData.append('file', file);
+  uploadResult.textContent = 'Processing...';
+
+  try {
+    const response = await fetch(`http://${window.location.hostname}:8000/detect-image/`, {
+      method: 'POST',
+      body: formData,
+    });
+    const data = await response.json();
+
+    uploadResult.innerHTML = '<h3>Detection Results:</h3>';
+    const ul = document.createElement('ul');
+    for (const [label, count] of Object.entries(data.counts)) {
+      const li = document.createElement('li');
+      li.textContent = `${label}: ${count}`;
+      ul.appendChild(li);
+    }
+    uploadResult.appendChild(ul);
+
+    const imgURL = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = imgURL;
+    img.onload = () => {
+      const scale = Math.min(400 / img.width, 400 / img.height, 1);
+      const canvasUpload = document.createElement('canvas');
+      canvasUpload.width = img.width * scale;
+      canvasUpload.height = img.height * scale;
+      const ctxUpload = canvasUpload.getContext('2d');
+      ctxUpload.drawImage(img, 0, 0, canvasUpload.width, canvasUpload.height);
+
+      data.boxes.forEach(({ box, label, confidence }) => {
+        const [x1, y1, x2, y2] = box.map(v => v * scale);
+        ctxUpload.strokeStyle = 'lime';
+        ctxUpload.lineWidth = 2;
+        ctxUpload.font = '14px Arial';
+        ctxUpload.fillStyle = 'lime';
+        ctxUpload.beginPath();
+        ctxUpload.rect(x1, y1, x2 - x1, y2 - y1);
+        ctxUpload.stroke();
+        ctxUpload.fillText(`${label} ${confidence.toFixed(2)}`, x1, y1 > 20 ? y1 - 5 : y1 + 20);
+      });
+
+      uploadResult.appendChild(canvasUpload);
+    };
+  } catch (err) {
+    uploadResult.textContent = 'Error: ' + err;
+  }
+});
+
+connectWebSocket();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<body>
+  <video id="webcam" autoplay playsinline width="640" height="480"></video>
+  <script>
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then(stream => {
+        document.getElementById('webcam').srcObject = stream;
+      })
+      .catch(err => {
+        alert('Webcam error: ' + err);
+      });
+  </script>
+</body>
+</html>
